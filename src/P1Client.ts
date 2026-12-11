@@ -4,7 +4,7 @@
 // Copyright © 2018-2026 Erik Baauw. All rights reserved.
 
 import type { Socket } from 'node:net'
-import type { Logger, integer, jsonMap } from 'hb-lib-tools'
+import type { Logger, integer } from 'hb-lib-tools'
 import type { host, path } from 'hb-lib-tools/OptionParser'
 import type { SerialPort } from 'serialport'
 
@@ -286,7 +286,7 @@ const p1Keys: Record<string, P1Key[]> = {
   '1-3:0.2.8': [{ key: 'version', fs: parseVersion }] // nl
 }
 
-interface Flat { // extends jsonMap {
+interface Flat extends Record<string, number | string | Record<string, number> | undefined> { // TODO
   type: string,
   checksum?: string,
 
@@ -362,11 +362,9 @@ interface Flat { // extends jsonMap {
   log?: Record<string, number>,
 
   version?: string
-
-  [key: string]: number | string | Record<string, number> | undefined
 }
 
-export interface Phase extends jsonMap {
+export interface Phase {
   power?: number,
   current?: number,
   voltage?: number,
@@ -374,7 +372,7 @@ export interface Phase extends jsonMap {
   swells?: number
 }
 
-export interface Electricity extends jsonMap {
+export interface Electricity extends Record<string, unknown> { // TODO
   id?: string,
   lastupdated?: string,
   tariff?: string,
@@ -396,14 +394,14 @@ export interface Electricity extends jsonMap {
   l3?: Phase
 }
 
-export interface Device extends jsonMap {
+export interface Device {
   id?: string,
   lastupdated?: string,
   consumption?: number,
   breaker?: string
 }
 
-export interface Telegram extends jsonMap {
+export interface Telegram extends Record<string, unknown> { // TODO
   type: string,
   version: string,
   msg_text?: string,
