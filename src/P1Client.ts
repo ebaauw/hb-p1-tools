@@ -4,14 +4,14 @@
 // Copyright © 2018-2026 Erik Baauw. All rights reserved.
 
 import type { Socket } from 'node:net'
-import type { Logger, integer, json, jsonMap } from 'hb-lib-tools'
+import type { Logger, integer, jsonMap } from 'hb-lib-tools'
 import type { host, path } from 'hb-lib-tools/OptionParser'
 import type { SerialPort } from 'serialport'
 
 import { EventEmitter, once } from 'node:events'
 import { createConnection } from 'node:net'
 
-import { toHexString, toJsonMap } from 'hb-lib-tools'
+import { toHexString } from 'hb-lib-tools'
 import { toHost, toHostString, toInt, toPath } from 'hb-lib-tools/OptionParser'
 
 const PORT: integer = 2000
@@ -117,55 +117,62 @@ function parseLog (values: string[]): Record<string, number> {
   return log
 }
 
-function parseAvgPowerPeak (values: string[]): { power: number, time: string } {
-  return {
-    power: parseValue(values[1]),
-    time: parseTimestamp(values[0])
-  }
+// function parseAvgPowerPeak (values: string[]): { power: number, time: string } {
+function parseAvgPowerPeak (values: string[]): Record<string, number> {
+  const peak: Record<string, number> = {}
+  peak[parseTimestamp(values[0])] = parseValue(values[1])
+  return peak
+  // return {
+  //   power: parseValue(values[1]),
+  //   time: parseTimestamp(values[0])
+  // }
 }
 
-function parseAvgPowerPeaks (values: string[]): Array<{ power: number, time: string }> {
-  const peaks = []
+// function parseAvgPowerPeaks (values: string[]): Array<{ power: number, time: string }> {
+function parseAvgPowerPeaks (values: string[]): Record<string, number> {
+  const peaks: Record<string, number> = {}
   const entries = parseValue(values[0])
   for (let i = 1; i <= entries; i += 1) {
-    peaks.push({
-      power: parseValue(values[3 * i + 2]), // eslint-disable-line @typescript-eslint/no-magic-numbers -- no
-      time: parseTimestamp(values[3 * i + 1]) // eslint-disable-line @typescript-eslint/no-magic-numbers -- no
-    })
+    peaks[parseTimestamp(values[3 * i + 1])] = parseValue(values[3 * i + 2]) // eslint-disable-line @typescript-eslint/no-magic-numbers -- no
+    // peaks.push({
+    //   power: parseValue(values[3 * i + 2]), // eslint-disable-line @typescript-eslint/no-magic-numbers -- no
+    //   time: parseTimestamp(values[3 * i + 1]) // eslint-disable-line @typescript-eslint/no-magic-numbers -- no
+    // })
   }
   return peaks
 }
 
 interface P1Key {
-  key?: string,
-  f?: ((value: string) => string | number),
-  fa?: ((value: string[]) => Record<string, string | number> | Array<Record<string, string | number>>)
+  key?: keyof Flat,
+  f?: (value: string) => number
+  fs?: (value: string) => string
+  fl?: (value: string[]) => Record<string, number>
 }
 
 const p1Keys: Record<string, P1Key[]> = {
-  '0-0:1.0.0': [{ key: 'lastupdated', f: parseTimestamp }],
+  '0-0:1.0.0': [{ key: 'lastupdated', fs: parseTimestamp }],
   '0-0:17.0.0': [{ key: 'max_power', f: parseValue }], // be
-  '0-0:96.1.1': [{ key: 'id', f: parseString }],
-  '0-0:96.1.4': [{ key: 'version_be', f: parseVersion }], // be
-  '0-0:96.3.10': [{ key: 'breaker', f: parseBreaker }], // be
+  '0-0:96.1.1': [{ key: 'id', fs: parseString }],
+  '0-0:96.1.4': [{ key: 'version_be', fs: parseVersion }], // be
+  '0-0:96.3.10': [{ key: 'breaker', fs: parseBreaker }], // be
   '0-0:96.7.9': [{ key: 'failures_long', f: parseValue }],
   '0-0:96.7.21': [{ key: 'failures_short', f: parseValue }],
-  '0-0:96.13.0': [{ key: 'msg_text', f: parseString }],
-  '0-0:96.13.1': [{ key: 'msg_num', f: parseString }], // v22, v42
+  '0-0:96.13.0': [{ key: 'msg_text', fs: parseString }],
+  '0-0:96.13.1': [{ key: 'msg_num', fs: parseString }], // v22, v42
   '0-0:96.14.0': [{ key: 'tariff', f: parseValue }],
-  '0-0:98.1.0': [{ key: 'avg_power_peaks', fa: parseAvgPowerPeaks }], // be
+  '0-0:98.1.0': [{ key: 'avg_power_peaks', fl: parseAvgPowerPeaks }], // be
 
-  '0-1:24.1.0': [{ key: 'd1_type', f: parseType }],
+  '0-1:24.1.0': [{ key: 'd1_type', fs: parseType }],
   '0-1:24.2.1': [
-    { key: 'd1_lastupdated', f: parseTimestamp },
+    { key: 'd1_lastupdated', fs: parseTimestamp },
     { key: 'd1_consumption', f: parseValue }
   ],
   '0-1:24.2.3': [ // be gas
-    { key: 'd1_lastupdated', f: parseTimestamp },
+    { key: 'd1_lastupdated', fs: parseTimestamp },
     { key: 'd1_consumption', f: parseValue }
   ],
   '0-1:24.3.0': [ // v22
-    { key: 'd1_lastupdated', f: parseTimestamp },
+    { key: 'd1_lastupdated', fs: parseTimestamp },
     {},
     {},
     {},
@@ -173,21 +180,21 @@ const p1Keys: Record<string, P1Key[]> = {
     {},
     { key: 'd1_consumption', f: parseValue }
   ],
-  '0-1:24.4.0': [{ key: 'd1_breaker', f: parseBreaker }], // be
-  '0-1:96.1.0': [{ key: 'd1_id', f: parseString }],
-  '0-1:96.1.1': [{ key: 'd1_id', f: parseString }],
+  '0-1:24.4.0': [{ key: 'd1_breaker', fs: parseBreaker }], // be
+  '0-1:96.1.0': [{ key: 'd1_id', fs: parseString }],
+  '0-1:96.1.1': [{ key: 'd1_id', fs: parseString }],
 
-  '0-2:24.1.0': [{ key: 'd2_type', f: parseType }],
+  '0-2:24.1.0': [{ key: 'd2_type', fs: parseType }],
   '0-2:24.2.1': [
-    { key: 'd2_lastupdated', f: parseTimestamp },
+    { key: 'd2_lastupdated', fs: parseTimestamp },
     { key: 'd2_consumption', f: parseValue }
   ],
   '0-2:24.2.3': [ // be gas
-    { key: 'd2_lastupdated', f: parseTimestamp },
+    { key: 'd2_lastupdated', fs: parseTimestamp },
     { key: 'd2_consumption', f: parseValue }
   ],
   '0-2:24.3.0': [ // v22
-    { key: 'd2_lastupdated', f: parseTimestamp },
+    { key: 'd2_lastupdated', fs: parseTimestamp },
     {},
     {},
     {},
@@ -195,21 +202,21 @@ const p1Keys: Record<string, P1Key[]> = {
     {},
     { key: 'd2_consumption', f: parseValue }
   ],
-  '0-2:24.4.0': [{ key: 'd2_breaker', f: parseBreaker }], // be
-  '0-2:96.1.0': [{ key: 'd2_id', f: parseString }],
-  '0-2:96.1.1': [{ key: 'd2_id', f: parseString }],
+  '0-2:24.4.0': [{ key: 'd2_breaker', fs: parseBreaker }], // be
+  '0-2:96.1.0': [{ key: 'd2_id', fs: parseString }],
+  '0-2:96.1.1': [{ key: 'd2_id', fs: parseString }],
 
-  '0-3:24.1.0': [{ key: 'd3_type', f: parseType }],
+  '0-3:24.1.0': [{ key: 'd3_type', fs: parseType }],
   '0-3:24.2.1': [
-    { key: 'd3_lastupdated', f: parseTimestamp },
+    { key: 'd3_lastupdated', fs: parseTimestamp },
     { key: 'd3_consumption', f: parseValue }
   ],
   '0-3:24.2.3': [ // be gas
-    { key: 'd3_lastupdated', f: parseTimestamp },
+    { key: 'd3_lastupdated', fs: parseTimestamp },
     { key: 'd3_consumption', f: parseValue }
   ],
   '0-3:24.3.0': [ // v22
-    { key: 'd3_lastupdated', f: parseTimestamp },
+    { key: 'd3_lastupdated', fs: parseTimestamp },
     {},
     {},
     {},
@@ -217,21 +224,21 @@ const p1Keys: Record<string, P1Key[]> = {
     {},
     { key: 'd3_consumption', f: parseValue }
   ],
-  '0-3:24.4.0': [{ key: 'd3_breaker', f: parseBreaker }], // be
-  '0-3:96.1.0': [{ key: 'd3_id', f: parseString }],
-  '0-3:96.1.1': [{ key: 'd3_id', f: parseString }],
+  '0-3:24.4.0': [{ key: 'd3_breaker', fs: parseBreaker }], // be
+  '0-3:96.1.0': [{ key: 'd3_id', fs: parseString }],
+  '0-3:96.1.1': [{ key: 'd3_id', fs: parseString }],
 
-  '0-4:24.1.0': [{ key: 'd4_type', f: parseType }],
+  '0-4:24.1.0': [{ key: 'd4_type', fs: parseType }],
   '0-4:24.2.1': [
-    { key: 'd4_lastupdated', f: parseTimestamp },
+    { key: 'd4_lastupdated', fs: parseTimestamp },
     { key: 'd4_consumption', f: parseValue }
   ],
   '0-4:24.2.3': [ // be gas
-    { key: 'd4_lastupdated', f: parseTimestamp },
+    { key: 'd4_lastupdated', fs: parseTimestamp },
     { key: 'd4_consumption', f: parseValue }
   ],
   '0-4:24.3.0': [
-    { key: 'd4_lastupdated', f: parseTimestamp },
+    { key: 'd4_lastupdated', fs: parseTimestamp },
     {},
     {},
     {},
@@ -239,12 +246,12 @@ const p1Keys: Record<string, P1Key[]> = {
     {},
     { key: 'd4_consumption', f: parseValue }
   ],
-  '0-4:24.4.0': [{ key: 'd4_breaker', f: parseBreaker }], // be
-  '0-4:96.1.0': [{ key: 'd4_id', f: parseString }],
-  '0-4:96.1.1': [{ key: 'd4_id', f: parseString }],
+  '0-4:24.4.0': [{ key: 'd4_breaker', fs: parseBreaker }], // be
+  '0-4:96.1.0': [{ key: 'd4_id', fs: parseString }],
+  '0-4:96.1.1': [{ key: 'd4_id', fs: parseString }],
 
   '1-0:1.4.0': [{ key: 'avg_power', f: parseValue }], // be
-  '1-0:1.6.0': [{ key: 'avg_power_peak', fa: parseAvgPowerPeak }], // be
+  '1-0:1.6.0': [{ key: 'avg_power_peak', fl: parseAvgPowerPeak }], // be
   '1-0:1.7.0': [{ key: 'power', f: parseValue }],
   '1-0:1.8.1': [{ key: 'consumption_t1', f: parseValue }],
   '1-0:1.8.2': [{ key: 'consumption_t2', f: parseValue }],
@@ -274,12 +281,12 @@ const p1Keys: Record<string, P1Key[]> = {
   '1-0:72.32.0': [{ key: 'l3_sags', f: parseValue }],
   '1-0:72.36.0': [{ key: 'l3_swells', f: parseValue }],
 
-  '1-0:99.97.0': [{ key: 'log', fa: parseLog }],
+  '1-0:99.97.0': [{ key: 'log', fl: parseLog }],
 
-  '1-3:0.2.8': [{ key: 'version', f: parseVersion }] // nl
+  '1-3:0.2.8': [{ key: 'version', fs: parseVersion }] // nl
 }
 
-interface Flat extends Record<string, json | undefined> {
+interface Flat { // extends jsonMap {
   type: string,
   checksum?: string,
 
@@ -293,26 +300,27 @@ interface Flat extends Record<string, json | undefined> {
   msg_text?: string,
   msg_num?: string,
   tariff?: number,
-  avg_power_peaks?: Array<{ power: number, time: string }>
+  avg_power_peaks?: Record<string, number>,
+  // avg_power_peaks?: Array<{ power: number, time: string }>
 
   d1_type?: string,
   d1_lastupdated?: string,
   d1_consumption?: number,
   d1_breaker?: string,
   d1_id?: string,
-  
+
   d2_type?: string,
   d2_lastupdated?: string,
   d2_consumption?: number,
   d2_breaker?: string,
   d2_id?: string,
-  
+
   d3_type?: string,
   d3_lastupdated?: string,
   d3_consumption?: number,
   d3_breaker?: string,
   d3_id?: string,
-  
+
   d4_type?: string,
   d4_lastupdated?: string,
   d4_consumption?: number,
@@ -320,7 +328,8 @@ interface Flat extends Record<string, json | undefined> {
   d4_id?: string,
 
   avg_power?: number,
-  avg_power_peak?: { power: number, time: string },
+  avg_power_peak?: Record<string, number>,
+  // avg_power_peak?: { power: number, time: string },
   power?: number,
   consumption_t1?: number,
   consumption_t2?: number,
@@ -353,27 +362,56 @@ interface Flat extends Record<string, json | undefined> {
   log?: Record<string, number>,
 
   version?: string
+
+  [key: string]: number | string | Record<string, number> | undefined
+}
+
+export interface Phase extends jsonMap {
+  power?: number,
+  current?: number,
+  voltage?: number,
+  sags?: number,
+  swells?: number
+}
+
+export interface Electricity extends jsonMap {
+  id?: string,
+  lastupdated?: string,
+  tariff?: string,
+  consumption?: {
+    low?: number,
+    normal?: number
+  },
+  power?: number,
+  avg_power?: number,
+  avg_power_peaks?: Record<string, number>,
+  breaker?: string,
+  failures?: {
+    short?: number,
+    long?: number, 
+    log?: Record<string, number>
+  },
+  l1?: Phase,
+  l2?: Phase,
+  l3?: Phase
+}
+
+export interface Device extends jsonMap {
+  id?: string,
+  lastupdated?: string,
+  consumption?: number,
+  breaker?: string
 }
 
 export interface Telegram extends jsonMap {
-  electricity: jsonMap,
-  electricityBack: jsonMap,
-}
-
-function isTelegram (value: jsonMap): value is Telegram {
-  return (
-    'electricity' in value &&
-    'electricityBack' in value
-  )
-}
-
-function toTelegram (value: unknown): Telegram {
-  const json = toJsonMap(value) ?? {}
-  if (isTelegram(json)) {
-    return json
-  }
-  const t: Telegram = { electricity: {}, electricityBack: {} }
-  return t
+  type: string,
+  version: string,
+  msg_text?: string,
+  msg_num?: string,
+  electricity: Electricity,
+  electricityBack?: Electricity,
+  gas?: Device,
+  water?: Device
 }
 
 function crc16 (s: string): number {
@@ -672,7 +710,7 @@ class P1Client extends EventEmitter<Events> {
         }
       } while (av != null)
 
-      p1Keys[k].forEach(({ key, f, fa }) => {
+      p1Keys[k].forEach(({ key, f, fs, fl }) => {
         try {
           if (key === undefined) {
             values.shift()
@@ -680,8 +718,10 @@ class P1Client extends EventEmitter<Events> {
           }
           if (f !== undefined) {
             result[key] = f(values.shift() ?? '')
-          } else if (fa !== undefined) {
-            result[key] = fa(values)
+          } else if (fs !== undefined) {
+            result[key] = fs(values.shift() ?? '')
+          } else if (fl !== undefined) {
+            result[key] = fl(values)
           }
         } catch (error) {
           this.debug('%s: ignoring %s', k, error)
@@ -698,7 +738,7 @@ class P1Client extends EventEmitter<Events> {
     * It can also be called manually to have P1Cient emit events for a fake
     * telegram (e.g. for testing).
     */
-  parseTelegram (telegram: string): Telegram | undefined{ // eslint-disable-line complexity -- no
+  parseTelegram (telegram: string): Telegram | undefined { // eslint-disable-line complexity -- no
     const debug = this.firstTelegram ? this.debug.bind(this) : this.vdebug.bind(this)
     this.firstTelegram &&= false
     debug('telegram:\n%s', telegram)
@@ -716,13 +756,9 @@ class P1Client extends EventEmitter<Events> {
       const normal = be ? 1 : 2
       const tariff = obj.tariff === low ? 'low' : 'normal'
       if (obj.avg_power_peak != null) {
-        obj.avg_power_peaks ??= []
-        obj.avg_power_peaks.push(obj.avg_power_peak)
+        obj.avg_power_peaks = { ...obj.avg_power_peak , ...(obj.avg_power_peaks ?? {}) }
       }
-      const result: Record<string, unknown> & {
-        electricity: Record<string, unknown>
-        electricityBack: Record<string, unknown>
-      } = {
+      const result: Telegram = {
         type: obj.type,
         version: obj.version_be ?? obj.version ?? '2.2',
         msg_text: obj.msg_text,
@@ -744,8 +780,10 @@ class P1Client extends EventEmitter<Events> {
             long: obj.failures_long,
             log: obj.log
           }
-        },
-        electricityBack: {
+        }
+      }
+      if ((obj.consumption_back_t1 ?? 0) > 0 || (obj.consumption_back_t2 ?? 0) > 0) {
+        result.electricityBack = {
           id: `${obj.id?.trim()}B`,
           lastupdated: obj.lastupdated,
           tariff,
@@ -756,23 +794,24 @@ class P1Client extends EventEmitter<Events> {
           power: obj.power_back
         }
       }
-
       for (const l of ['l1', 'l2', 'l3']) {
         const { [`${l}_power_back`]: powerBack } = obj
         if ((l !== 'l1' && obj[`${l}_power`] == null) || typeof powerBack !== 'number') {
           continue
         }
         result.electricity[l] = {
+          power: obj[`${l}_power`],
+          current: powerBack > 0 ? 0 : obj[`${l}_current`],
           voltage: obj[`${l}_voltage`],
           sags: obj[`${l}_sags`],
-          swells: obj[`${l}_swells`],
-          current: powerBack > 0 ? 0 : obj[`${l}_current`],
-          power: obj[`${l}_power`]
+          swells: obj[`${l}_swells`]
         }
-        result.electricityBack[l] = {
-          voltage: obj[`${l}_voltage`],
-          current: powerBack > 0 ? obj[`${l}_current`] : 0,
-          power: powerBack
+        if (result.electricityBack != null) {
+          result.electricityBack[l] = {
+            power: powerBack,
+            current: powerBack > 0 ? obj[`${l}_current`] : 0,
+            voltage: obj[`${l}_voltage`]
+          }
         }
       }
 
@@ -789,10 +828,9 @@ class P1Client extends EventEmitter<Events> {
         }
       }
 
-      const res = toTelegram(result)
-      this.debug('data: %j', res)
-      this.emit('data', res)
-      return res
+      this.debug('data: %j', result)
+      this.emit('data', result)
+      return result
     } catch (error) {
       this.warn(error)
     }
