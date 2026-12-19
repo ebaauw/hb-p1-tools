@@ -117,27 +117,26 @@ function parseLog (values: string[]): Record<string, number> {
   return log
 }
 
-// function parseAvgPowerPeak (values: string[]): { power: number, time: string } {
-function parseAvgPowerPeak (values: string[]): Record<string, number> {
-  const peak: Record<string, number> = {}
-  peak[parseTimestamp(values[0])] = parseValue(values[1])
-  return peak
-  // return {
-  //   power: parseValue(values[1]),
-  //   time: parseTimestamp(values[0])
-  // }
+export interface Peak {
+  power: number,
+  time: string
 }
 
-// function parseAvgPowerPeaks (values: string[]): Array<{ power: number, time: string }> {
-function parseAvgPowerPeaks (values: string[]): Record<string, number> {
-  const peaks: Record<string, number> = {}
+function parseAvgPowerPeak (values: string[]): Peak {
+  return {
+    power: parseValue(values[1]),
+    time: parseTimestamp(values[0])
+  }
+}
+
+function parseAvgPowerPeaks (values: string[]): Peak[] {
+  const peaks: Peak[] = []
   const entries = parseValue(values[0])
   for (let i = 1; i <= entries; i += 1) {
-    peaks[parseTimestamp(values[3 * i + 1])] = parseValue(values[3 * i + 2]) // eslint-disable-line @typescript-eslint/no-magic-numbers -- no
-    // peaks.push({
-    //   power: parseValue(values[3 * i + 2]), // eslint-disable-line @typescript-eslint/no-magic-numbers -- no
-    //   time: parseTimestamp(values[3 * i + 1]) // eslint-disable-line @typescript-eslint/no-magic-numbers -- no
-    // })
+    peaks.push({
+      power: parseValue(values[3 * i + 2]), // eslint-disable-line @typescript-eslint/no-magic-numbers -- no
+      time: parseTimestamp(values[3 * i + 1]) // eslint-disable-line @typescript-eslint/no-magic-numbers -- no
+    })
   }
   return peaks
 }
@@ -147,6 +146,8 @@ interface P1Key {
   f?: (value: string) => number
   fs?: (value: string) => string
   fl?: (value: string[]) => Record<string, number>
+  fp?: (value: string[]) => Peak
+  fps?: (value: string[]) => Peak[]
 }
 
 const p1Keys: Record<string, P1Key[]> = {
@@ -160,7 +161,7 @@ const p1Keys: Record<string, P1Key[]> = {
   '0-0:96.13.0': [{ key: 'msg_text', fs: parseString }],
   '0-0:96.13.1': [{ key: 'msg_num', fs: parseString }], // v22, v42
   '0-0:96.14.0': [{ key: 'tariff', f: parseValue }],
-  '0-0:98.1.0': [{ key: 'avg_power_peaks', fl: parseAvgPowerPeaks }], // be
+  '0-0:98.1.0': [{ key: 'avg_power_peaks', fps: parseAvgPowerPeaks }], // be
 
   '0-1:24.1.0': [{ key: 'd1_type', fs: parseType }],
   '0-1:24.2.1': [
@@ -251,7 +252,7 @@ const p1Keys: Record<string, P1Key[]> = {
   '0-4:96.1.1': [{ key: 'd4_id', fs: parseString }],
 
   '1-0:1.4.0': [{ key: 'avg_power', f: parseValue }], // be
-  '1-0:1.6.0': [{ key: 'avg_power_peak', fl: parseAvgPowerPeak }], // be
+  '1-0:1.6.0': [{ key: 'avg_power_peak', fp: parseAvgPowerPeak }], // be
   '1-0:1.7.0': [{ key: 'power', f: parseValue }],
   '1-0:1.8.1': [{ key: 'consumption_t1', f: parseValue }],
   '1-0:1.8.2': [{ key: 'consumption_t2', f: parseValue }],
@@ -286,7 +287,7 @@ const p1Keys: Record<string, P1Key[]> = {
   '1-3:0.2.8': [{ key: 'version', fs: parseVersion }] // nl
 }
 
-interface Flat extends Record<string, number | string | Record<string, number> | undefined> { // TODO
+interface Flat extends Record<string, number | string | Record<string, number> | Peak | Peak[] | undefined> { // TODO
   type: string,
   checksum?: string,
 
@@ -300,8 +301,7 @@ interface Flat extends Record<string, number | string | Record<string, number> |
   msg_text?: string,
   msg_num?: string,
   tariff?: number,
-  avg_power_peaks?: Record<string, number>,
-  // avg_power_peaks?: Array<{ power: number, time: string }>
+  avg_power_peaks?: Peak[]
 
   d1_type?: string,
   d1_lastupdated?: string,
@@ -328,8 +328,7 @@ interface Flat extends Record<string, number | string | Record<string, number> |
   d4_id?: string,
 
   avg_power?: number,
-  avg_power_peak?: Record<string, number>,
-  // avg_power_peak?: { power: number, time: string },
+  avg_power_peak?: Peak,
   power?: number,
   consumption_t1?: number,
   consumption_t2?: number,
@@ -382,7 +381,7 @@ export interface Electricity extends Record<string, unknown> { // TODO
   },
   power?: number,
   avg_power?: number,
-  avg_power_peaks?: Record<string, number>,
+  avg_power_peaks?: Peak[],
   breaker?: string,
   failures?: {
     short?: number,
@@ -708,7 +707,7 @@ class P1Client extends EventEmitter<Events> {
         }
       } while (av != null)
 
-      p1Keys[k].forEach(({ key, f, fs, fl }) => {
+      p1Keys[k].forEach(({ key, f, fs, fl, fp, fps }) => {
         try {
           if (key === undefined) {
             values.shift()
@@ -720,6 +719,10 @@ class P1Client extends EventEmitter<Events> {
             result[key] = fs(values.shift() ?? '')
           } else if (fl !== undefined) {
             result[key] = fl(values)
+          } else if (fp !== undefined) {
+            result[key] = fp(values)
+          } else if (fps !== undefined) {
+            result[key] = fps(values)
           }
         } catch (error) {
           this.debug('%s: ignoring %s', k, error)
@@ -754,7 +757,8 @@ class P1Client extends EventEmitter<Events> {
       const normal = be ? 1 : 2
       const tariff = obj.tariff === low ? 'low' : 'normal'
       if (obj.avg_power_peak != null) {
-        obj.avg_power_peaks = { ...obj.avg_power_peak , ...(obj.avg_power_peaks ?? {}) }
+        obj.avg_power_peaks ??= []
+        obj.avg_power_peaks.push(obj.avg_power_peak)
       }
       const result: Telegram = {
         type: obj.type,
